@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>H3 Hex Heatmap</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  :root {
+    --bg: #0f1216;
+    --panel: rgba(18, 22, 28, 0.92);
+    --panel-border: rgba(255,255,255,0.08);
+    --text: #e7ecf3;
+    --text-dim: #9aa3ad;
+    --accent: #ffb547;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  #map { position: absolute; inset: 0; background: #1a1f26; }
+
+  .panel {
+    position: absolute; z-index: 1000;
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-radius: 10px;
+    padding: 14px 16px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+  }
+  #title-panel { top: 14px; left: 14px; max-width: 280px; }
+  #title-panel h1 { margin: 0 0 4px 0; font-size: 15px; font-weight: 600; letter-spacing: 0.2px; }
+  #title-panel p { margin: 0; font-size: 12px; color: var(--text-dim); line-height: 1.4; }
+
+  #legend { bottom: 24px; left: 14px; min-width: 220px; }
+  #legend h2 { margin: 0 0 10px 0; font-size: 11px; font-weight: 600; letter-spacing: 1px;
+    text-transform: uppercase; color: var(--text-dim); }
+  .bar { display: flex; height: 12px; border-radius: 3px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.08); }
+  .bar > span { flex: 1; }
+  .ticks { display: flex; justify-content: space-between; margin-top: 6px;
+    font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+  .meta { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--panel-border);
+    font-size: 11px; color: var(--text-dim); }
+  .meta b { color: var(--text); font-weight: 500; }
+
+  #controls { top: 14px; right: 14px; display: flex; flex-direction: column; gap: 10px;
+    min-width: 180px; }
+  #controls .row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); }
+  #controls button {
+    background: rgba(255,255,255,0.06); color: var(--text); border: 1px solid var(--panel-border);
+    padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 12px;
+  }
+  #controls button:hover { background: rgba(255,255,255,0.12); }
+  #controls label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim);
+    cursor: pointer; user-select: none; }
+  #controls input[type=range] { flex: 1; }
+  #controls select {
+    background: rgba(255,255,255,0.06); color: var(--text); border: 1px solid var(--panel-border);
+    padding: 4px 6px; border-radius: 4px; font-size: 12px; flex: 1;
+  }
+
+  /* Leaflet tooltip override */
+  .leaflet-tooltip.hex-tip {
+    background: var(--panel); border: 1px solid var(--panel-border); color: var(--text);
+    box-shadow: 0 6px 16px rgba(0,0,0,0.4); border-radius: 6px; padding: 6px 10px;
+  }
+  .leaflet-tooltip.hex-tip::before { display: none; }
+  .hex-tip .count { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .hex-tip .id { color: var(--text-dim); font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 10px; margin-top: 2px; }
+
+  /* Leaflet attribution styling for dark UI */
+  .leaflet-control-attribution { background: rgba(18,22,28,0.7) !important; color: var(--text-dim) !important; }
+  .leaflet-control-attribution a { color: var(--text) !important; }
+  .leaflet-bar a { background: var(--panel) !important; color: var(--text) !important;
+    border-bottom-color: var(--panel-border) !important; }
+  .leaflet-bar a:hover { background: rgba(255,255,255,0.1) !important; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="title-panel" class="panel">
+  <h1>H3 Hex Heatmap</h1>
+  <p>Resolution-8 cells colored by activity count. Hover a hex for details.</p>
+</div>
+
+<div id="controls" class="panel">
+  <div class="row">
+    <span>Basemap</span>
+    <select id="basemap">
+      <option value="positron">Positron (light)</option>
+      <option value="darkmatter">Dark Matter</option>
+      <option value="osm">OpenStreetMap</option>
+      <option value="esri">Satellite</option>
+      <option value="gm">Google</option>
+    </select>
+  </div>
+  <label><input type="checkbox" id="toggle-hexes" checked /> Show hexes</label>
+  <div class="row">
+    <span>Opacity</span>
+    <input type="range" id="opacity" min="10" max="95" value="65" />
+  </div>
+  <button id="fit-bounds">Fit to data</button>
+</div>
+
+<div id="legend" class="panel">
+  <h2>Activity count</h2>
+  <div class="bar" id="legend-bar"></div>
+  <div class="ticks" id="legend-ticks"></div>
+  <div class="meta">
+    <b id="meta-cells">—</b> cells &nbsp;·&nbsp;
+    <b id="meta-total">—</b> total &nbsp;·&nbsp;
+    max <b id="meta-max">—</b>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/h3-js@4.1.0/dist/h3-js.umd.js"></script>
+<script>
+// ---- Embedded data: [h3_id, count] ----
+const HEX_DATA = [["8842e44335fffff",3321],["8842e44023fffff",2959],["8842e4414bfffff",2804],["8842e44327fffff",2408],["8842e44325fffff",2377],["8842e44153fffff",2370],["8842e44055fffff",2304],["8842e44151fffff",2300],["8842e44027fffff",2269],["8842e44333fffff",2213],["8842e44149fffff",2200],["8842e4406dfffff",2160],["8842e440c5fffff",2122],["8842e44323fffff",2118],["8842e44025fffff",2117],["8842e44141fffff",2111],["8842e44063fffff",2089],["8842e4413bfffff",2083],["8842e44221fffff",2083],["8842e442a1fffff",2044],["8842e44049fffff",2011],["8842e44003fffff",1962],["8842e4406bfffff",1947],["8842e4415dfffff",1943],["8842e44321fffff",1911],["8842e44331fffff",1894],["8842e442a9fffff",1883],["8842e4400bfffff",1868],["8842e4416bfffff",1866],["8842e4433dfffff",1845],["8842e44317fffff",1817],["8842e4428dfffff",1813],["8842e44035fffff",1803],["8842e4433bfffff",1771],["8842e44147fffff",1749],["8842e44029fffff",1691],["8842e4400dfffff",1690],["8842e442edfffff",1682],["8842e44139fffff",1658],["8842e44231fffff",1653],["8842e440e3fffff",1648],["8842e458d3fffff",1633],["8842e44031fffff",1627],["8842e441c9fffff",1618],["8842e44205fffff",1566],["8842e441cdfffff",1560],["8842e44233fffff",1545],["8842e44225fffff",1540],["8842e442ebfffff",1539],["8842e44053fffff",1538],["8842e44163fffff",1521],["8842e44037fffff",1501],["8842e44057fffff",1495],["8842e44133fffff",1490],["8842e44161fffff",1489],["8842e4415bfffff",1470],["8842e44311fffff",1446],["8842e44001fffff",1443],["8842e44155fffff",1438],["8842e442a5fffff",1431],["8842e440c3fffff",1428],["8842e44207fffff",1410],["8842e44145fffff",1400],["8842e44235fffff",1396],["8842e4431bfffff",1375],["8842e4422bfffff",1374],["8842e4404dfffff",1362],["8842e44067fffff",1360],["8842e442e3fffff",1350],["8842e442e1fffff",1344],["8842e44313fffff",1342],["8842e440abfffff",1340],["8842e44203fffff",1337],["8842e4404bfffff",1323],["8842e440e7fffff",1285],["8842e442bdfffff",1262],["8842e45535fffff",1261],["8842e4405dfffff",1258],["8842e440bdfffff",1251],["8842e44061fffff",1247],["8842e440e5fffff",1245],["8842e44211fffff",1241],["8842e4414dfffff",1239],["8842e4410bfffff",1235],["8842e44337fffff",1234],["8842e44033fffff",1224],["8842e44009fffff",1215],["8842e44065fffff",1212],["8842e45527fffff",1202],["8842e441c5fffff",1199],["8842e4421dfffff",1194],["8842e440ebfffff",1193],["8842e442a7fffff",1188],["8842e441edfffff",1172],["8842e44143fffff",1168],["8842e4402bfffff",1167],["8842e440a9fffff",1165],["8842e44339fffff",1162],["8842e44117fffff",1162],["8842e440c1fffff",1153],["8842e44069fffff",1150],["8842e440cdfffff",1133],["8842e44287fffff",1130],["8842e44005fffff",1126],["8842e44289fffff",1089],["8842e440b7fffff",1084],["8842e44167fffff",1073],["8842e44131fffff",1071],["8842e442adfffff",1069],["8842e44039fffff",1047],["8842e4432dfffff",1036],["8842e442c7fffff",1025],["8842e44103fffff",1013],["8842e441e7fffff",1011],["8842e4421bfffff",994],["8842e44105fffff",988],["8842e440b1fffff",986],["8842e442a3fffff",985],["8842e4553dfffff",969],["8842e44767fffff",964],["8842e442abfffff",960],["8842e442cbfffff",952],["8842e442c9fffff",949],["8842e44223fffff",946],["8842e441e1fffff",941],["8842e44315fffff",940],["8842e442e5fffff",922],["8842e442b5fffff",918],["8842e44e59fffff",916],["8842e440d1fffff",908],["8842e44237fffff",906],["8842e44765fffff",905],["8842e4435bfffff",899],["8842e440ddfffff",897],["8842e4405bfffff",895],["8842e442c3fffff",892],["8842e4428bfffff",879],["8842e4422dfffff",869],["8842e45523fffff",855],["8842e44303fffff",851],["8842e442b1fffff",850],["8842e44ad3fffff",843],["8842e44129fffff",840],["8842e44e5bfffff",830],["8842e44013fffff",818],["8842e44045fffff",815],["8842e45539fffff",803],["8842e44107fffff",797],["8842e45515fffff",790],["8842e44a5bfffff",787],["8842e442d7fffff",782],["8842e4432bfffff",781],["8842e44015fffff",774],["8842e44165fffff",761],["8842e44e53fffff",758],["8842e44187fffff",756],["8842e44307fffff",744],["8842e4416dfffff",744],["8842e441e9fffff",742],["8842e442c5fffff",734],["8842e44a51fffff",723],["8842e458d7fffff",722],["8842e442cdfffff",722],["8842e45899fffff",715],["8842e441e3fffff",713],["8842e44217fffff",701],["8842e44a59fffff",690],["8842e44a53fffff",686],["8842e455a5fffff",681],["8842e4403dfffff",676],["8842e44021fffff",671],["8842e44011fffff",669],["8842e44017fffff",668],["8842e44359fffff",668],["8842e44135fffff",663],["8842e44e61fffff",656],["8842e441ebfffff",655],["8842e44729fffff",641],["8842e458dbfffff",640],["8842e44185fffff",637],["8842e4551dfffff",635],["8842e44adbfffff",633],["8842e441a9fffff",633],["8842e44239fffff",631],["8842e442b3fffff",629],["8842e44121fffff",627],["8842e458b3fffff",625],["8842e45519fffff",623],["8842e44247fffff",616],["8842e44007fffff",614],["8842e44acbfffff",613],["8842e4420dfffff",613],["8842e44227fffff",611],["8842e45553fffff",604],["8842e44341fffff",601],["8842e441b9fffff",596],["8842e44281fffff",592],["8842e44ac5fffff",591],["8842e4426bfffff",588],["8842e44051fffff",586],["8842e44119fffff",583],["8842e44a19fffff",582],["8842e440dbfffff",581],["8842e44283fffff",579],["8842e44e19fffff",578],["8842e44eedfffff",576],["8842e440a3fffff",570],["8842e458d1fffff",566],["8842e44ad9fffff",565],["8842e440cbfffff",565],["8842e44127fffff",563],["8842e4434bfffff",561],["8842e45521fffff",560],["8842e441bbfffff",559],["8842e44245fffff",558],["8842e44137fffff",557],["8842e4412dfffff",557],["8842e44229fffff",548],["8842e44047fffff",547],["8842e455a3fffff",547],["8842e44059fffff",546],["8842e442d3fffff",540],["8842e44353fffff",532],["8842e44761fffff",530],["8842e455a1fffff",526],["8842e44ac1fffff",525],["8842e4434dfffff",517],["8842e4408bfffff",515],["8842e441a7fffff",502],["8842e441a5fffff",500],["8842e4412bfffff",499],["8842e455abfffff",499],["8842e441c1fffff",487],["8842e4411bfffff",485],["8842e44329fffff",483],["8842e44115fffff",482],["8842e44ae9fffff",479],["8842e4429bfffff",472],["8842e4435dfffff",469],["8842e45503fffff",466],["8842e4424dfffff",462],["8842e45525fffff",459],["8842e441abfffff",459],["8842e44e17fffff",451],["8842e44e6dfffff",448],["8842e4456dfffff",447],["8842e4429dfffff",446],["8842e44a99fffff",446],["8842e44109fffff",445],["8842e4402dfffff",444],["8842e4476bfffff",443],["8842e4401dfffff",443],["8842e4456bfffff",442],["8842e44a1bfffff",440],["8842e44125fffff",439],["8842e44265fffff",439],["8842e4436dfffff",437],["8842e4472bfffff",437],["8842e44ac9fffff",436],["8842e44089fffff",435],["8842e44a13fffff",429],["8842e441e5fffff",428],["8842e44561fffff",425],["8842e44747fffff",424],["8842e44285fffff",423],["8842e442c1fffff",421],["8842e44a1dfffff",419],["8842e44219fffff",417],["8842e44123fffff",417],["8842e44f5dfffff",416],["8842e4423bfffff",416],["8842e458b1fffff",414],["8842e44ac7fffff",412],["8842e44acdfffff",412],["8842e45891fffff",409],["8842e44215fffff",408],["8842e44267fffff",406],["8842e44e45fffff",404],["8842e4420bfffff",404],["8842e44295fffff",404],["8842e44201fffff",401],["8842e44111fffff",400],["8842e44113fffff",399],["8842e44a17fffff",399],["8842e44e11fffff",398],["8842e44ee1fffff",396],["8842e44a11fffff",395],["8842e44365fffff",395],["8842e455bdfffff",390],["88424d045dfffff",382],["8842e442d5fffff",381],["8842e458b7fffff",381],["8842e44745fffff",379],["8842e440d9fffff",377],["8842e442e7fffff",377],["8842e45897fffff",374],["8842e45a91fffff",374],["8842e4413dfffff",373],["8842e44aebfffff",373],["88424d0409fffff",369],["8842e44213fffff",369],["8842e4542dfffff",367],["884269b349fffff",366],["8842e44a57fffff",366],["8842e45893fffff",362],["8842e440b5fffff",359],["8842e45a95fffff",359],["8842698693fffff",358],["8842e4474dfffff",358],["8842e440d3fffff",357],["8842e44547fffff",356],["8842e455b9fffff",355],["8842e450a7fffff",354],["8842e45a93fffff",353],["8842e44e4dfffff",353],["8842e44f51fffff",352],["8842e4472dfffff",352],["88424d040bfffff",351],["8842e4552bfffff",350],["8842e440d5fffff",350],["8842e44505fffff",347],["8842e4431dfffff",347],["8842e4426dfffff",344],["8842e451b5fffff",344],["8842e4411dfffff",344],["8842e442b7fffff",344],["8842e44e5dfffff",343],["8842e440e1fffff",343],["8842e44563fffff",343],["8842e4430dfffff",342],["8842e44705fffff",342],["8842e45a97fffff",342],["8842e440a7fffff",339],["8842e440b3fffff",339],["88426984c1fffff",339],["8842e44263fffff",338],["8842e44a9bfffff",337],["8842698697fffff",337],["884269b36dfffff",335],["8842e44f53fffff",334],["8842e451a1fffff",332],["88424d0619fffff",331],["8842e44ee3fffff",330],["8842e440d7fffff",330],["8842e455bbfffff",329],["8842e44e6bfffff",326],["8842e44041fffff",326],["8842e44f4bfffff",326],["884269b369fffff",326],["8842e4589bfffff",324],["88426986b7fffff",324],["8842e44019fffff",323],["8842e44e41fffff",323],["88424d0447fffff",322],["8842e4559dfffff",321],["8842e44f49fffff",319],["8842e44101fffff",319],["8842e451a7fffff",319],["88426984cdfffff",318],["8842e451a9fffff",317],["8842e44ebdfffff",316],["8842e44763fffff",315],["8842e44291fffff",315],["8842e44357fffff",315],["8842e45537fffff",314],["8842e451e3fffff",313],["8842e44257fffff",312],["8842e44347fffff",311],["8842e44749fffff",311],["8842e44a55fffff",311],["8842e44e3bfffff",311],["8842e4470dfffff",307],["8842e45595fffff",307],["88424d06e7fffff",305],["8842e44e05fffff",303],["8842e44769fffff",303],["88424d061bfffff",302],["8842e45429fffff",302],["8842e441adfffff",301],["8842e442b9fffff",300],["8842e44707fffff",300],["88426984cbfffff",298],["8842e451b7fffff",297],["88424d046dfffff",296],["88426986b1fffff",296],["8842e44087fffff",294],["88209a49b5fffff",294],["88424d046bfffff",293],["8842e44e63fffff",292],["8842e441b3fffff",291],["8842e44eb1fffff",290],["8842e442bbfffff",285],["88209a49ebfffff",284],["88209a4989fffff",283],["8842e44529fffff",283],["8842e44319fffff",283],["884269b34dfffff",281],["88424d040dfffff",280],["8842e4436bfffff",280],["8842e441a3fffff",279],["8842e45193fffff",279],["8842e45501fffff",279],["8842e44ea9fffff",278],["8842e44eabfffff",277],["88426986bbfffff",276],["8842e44721fffff",275],["8842e455d7fffff",274],["8842e4454bfffff",273],["884269869bfffff",272],["88424d073bfffff",271],["8842e44363fffff",269],["8842e44043fffff",269],["88424da925fffff",269],["8842e44725fffff",268],["8842e44081fffff",267],["8842e44567fffff",267],["88209a49a7fffff",267],["88424d063bfffff",266],["8842e45185fffff",261],["8842e450a1fffff",260],["88424d00dbfffff",260],["8842e45529fffff",259],["88426984c5fffff",259],["88426986b3fffff",259],["88426984ebfffff",257],["8842e45583fffff",255],["88424d072dfffff",254],["8842e44e51fffff",253],["8842e45181fffff",251],["8842e44293fffff",251],["88426984c7fffff",251],["8842e44a3bfffff",249],["88424d0445fffff",249],["8842e44e2bfffff",249],["88424d0401fffff",247],["88424d0465fffff",245],["8842e44ae3fffff",242],["8842e45599fffff",242],["88424d0451fffff",241],["8842e44169fffff",240],["88426986b5fffff",240],["8842e44e67fffff",239],["88424d0415fffff",239],["8842e44565fffff",238],["88424d0681fffff",237],["884269848dfffff",237],["88209a49a9fffff",236],["8842e45507fffff",236],["884269b305fffff",235],["88424d0417fffff",234],["884269b32bfffff",234],["8842e44709fffff",234],["8842e44241fffff",233],["8842e458bdfffff",233],["88209a49a1fffff",232],["8842e44a15fffff",232],["884269b34bfffff",231],["8842e44541fffff",231],["8842e440b9fffff",230],["8842e44e4bfffff",230],["8842e4558bfffff",229],["8842e451bdfffff",229],["88209a49ddfffff",229],["88424d0551fffff",227],["8842e44e31fffff",227],["8842e44e2dfffff",227],["8842e44367fffff",227],["8842e442e9fffff",226],["88424d0633fffff",226],["8842e455d3fffff",225],["8842e44f5bfffff",225],["88424d0637fffff",224],["8842e440c7fffff",222],["88424d0615fffff",222],["88424d0629fffff",222],["88424d0457fffff",222],["8842e45533fffff",222],["88424d04e9fffff",221],["8842e44157fffff",221],["88424d06cdfffff",221],["8842e441b7fffff",220],["88424d04e5fffff",220],["88424d0653fffff",220],["8842e44543fffff",220],["88209a4981fffff",219],["884269b345fffff",219],["88424d0443fffff",219],["88424d06e3fffff",219],["8842e45023fffff",219],["88424d04e1fffff",218],["88424d041dfffff",218],["88424d0611fffff",217],["8842698689fffff",217],["8842e44549fffff",216],["88424d06c9fffff",216],["8842e44507fffff",215],["88424d062bfffff",215],["8842e44eb3fffff",215],["8842e441a1fffff",215],["8842e44aedfffff",215],["8842e44f43fffff",214],["88424d0453fffff",214],["8842e44701fffff",213],["8842e44741fffff",213],["88424d05c9fffff",213],["88209a49e3fffff",213],["8842e455d5fffff",213],["88209a49c3fffff",212],["8842e45425fffff",212],["8842e44361fffff",212],["88424d0617fffff",210],["88424d06e5fffff",209],["88424d0613fffff",208],["88424d045bfffff",208],["88424d0559fffff",208],["88424d0731fffff",208],["8842e44e33fffff",207],["88426984e3fffff",207],["88424d0729fffff",206],["8842e44735fffff",206],["88424d0469fffff",206],["884269ba49fffff",205],["884269b141fffff",205],["88424d06adfffff",204],["88424d06c5fffff",203],["88424d0733fffff",203],["8842e44e3dfffff",203],["8842e44159fffff",202],["884269b30dfffff",201],["8842e4588dfffff",201],["8842e45463fffff",199],["8842e440c9fffff",199],["8842e44ee7fffff",199],["8842e442ddfffff",198],["8842e44ae1fffff",198],["8842e45405fffff",198],["88424d0455fffff",198],["884269b347fffff",197],["88424d0767fffff",197],["8842e44299fffff",197],["88209a49bdfffff",197],["884269b343fffff",196],["8842e4519bfffff",196],["8842e44369fffff",194],["88424d04e7fffff",194],["88209a49c5fffff",194],["88424d04adfffff",194],["884269b149fffff",193],["8842e44e57fffff",192],["88209a49cbfffff",192],["8842e440bbfffff",192],["8842e440a1fffff",191],["88209a4987fffff",191],["8842e4401bfffff",191],["8842e451c9fffff",191],["8842e4452dfffff",191],["88426984a3fffff",191],["88424d05ebfffff",191],["8842e45551fffff",190],["88424d0621fffff",190],["8842e4473dfffff",189],["88426984a1fffff",189],["8842e45531fffff",189],["88424d0459fffff",188],["8842e442d9fffff",188],["8842e44269fffff",188],["8842e45187fffff",187],["8842e450abfffff",187],["8842e4552dfffff",187],["8842e44351fffff",186],["88424da923fffff",186],["8842e455edfffff",185],["88209a48a9fffff",184],["88424da927fffff",184],["88424d06c7fffff",183],["8842e451ebfffff",183],["8842698691fffff",182],["88424d0721fffff",182],["88209a49cdfffff",181],["88424da921fffff",180],["8842e454a5fffff",180],["8842e45557fffff",180],["88424d05dbfffff",180],["8842e4450dfffff",180],["8842e4423dfffff",180],["88424d06edfffff",179],["88424d05c1fffff",179],["8842e44e21fffff",178],["88426986a7fffff",177],["88424d0403fffff",177],["884269ba47fffff",177],["8842e45189fffff",176],["88209a49d1fffff",175],["8842e4550bfffff",174],["8842e451b1fffff",174],["88424d04a5fffff",174],["8842e44249fffff",174],["884269b147fffff",174],["88424d073dfffff",173],["8842698633fffff",173],["8842e47b65fffff",173],["88209a4999fffff",173],["88424d044dfffff",172],["884269869dfffff",171],["8842e45197fffff",171],["8842e45567fffff",171],["8842e44aa9fffff",171],["8842e44703fffff",171],["88424d06c1fffff",170],["88424d068dfffff",170],["88424d0569fffff",170],["8842698489fffff",169],["88424d0423fffff",169],["88424d0685fffff",169],["8842e44727fffff",169],["8842e455a7fffff",169],["8842698681fffff",168],["884269b129fffff",168],["88426986a5fffff",167],["88209a49edfffff",167],["88209a4931fffff",167],["88209a493dfffff",167],["88209a498dfffff",166],["88424d06a1fffff",166],["8842e44255fffff",166],["88424d0093fffff",166],["88426984a9fffff",166],["884269b323fffff",166],["8842e44c51fffff",166],["88424d0607fffff",166],["8842e44f57fffff",165],["8842e451c5fffff",165],["88424d061dfffff",165],["8842e44305fffff",164],["88209a49dbfffff",164],["8842e4471dfffff",164],["8842e4473bfffff",164],["88424d0627fffff",164],["884269b309fffff",164],["88209a49a5fffff",163],["88209a49c1fffff",163],["88424d0603fffff",163],["884269868bfffff",163],["88424da92dfffff",163],["884269868dfffff",163],["8842e47b6dfffff",163],["8842e44e37fffff",162],["88426984d5fffff",162],["88424d072bfffff",162],["88209a4921fffff",162],["8842e44f59fffff",162],["88426984c3fffff",161],["8842e450a9fffff",161],["8842e455c3fffff",161],["8842e44743fffff",160],["8842698645fffff",160],["88424d06a5fffff",159],["8842e44e07fffff",159],["8842698647fffff",159],["88209a4923fffff",157],["88209a498bfffff",157],["884269ba41fffff",156],["88424d00ddfffff",156],["8842e4518dfffff",156],["8842e45563fffff",156],["8842e44719fffff",155],["88209a48adfffff",154],["88424d069dfffff",154],["8842e44f41fffff",154],["88424da935fffff",153],["88424da92bfffff",152],["8842e44181fffff",152],["8842698653fffff",152],["8842e45517fffff",151],["88209a49e1fffff",151],["8842e45511fffff",151],["884269b301fffff",150],["8842e44e55fffff",150],["8842e44f4dfffff",150],["88424d043dfffff",149],["8842e44e65fffff",149],["8842e450a3fffff",149],["88209a4913fffff",148],["8842e441b1fffff",148],["8842e44ebbfffff",148],["8842e44c59fffff",148],["88424d0663fffff",147],["8842e458d5fffff",147],["8842e44ac3fffff",147],["8842698699fffff",147],["8842e44e39fffff",147],["8842e44addfffff",147],["8842e451cdfffff",146],["8842e47b61fffff",146],["8842e451b3fffff",146],["8842e44e23fffff",146],["8842e455e9fffff",146],["88424d054dfffff",145],["8842e45585fffff",145],["8842e45427fffff",144],["8842698485fffff",144],["8842e451c1fffff",144],["884269845bfffff",144],["88424d05c5fffff",143],["8842e44f55fffff",143],["8842e45887fffff",143],["88209a49a3fffff",143],["8842698603fffff",142],["88209a4925fffff",142],["8842e44c5bfffff",142],["8842e44e35fffff",141],["8842e44731fffff",140],["88424d05e3fffff",140],["88424d00d3fffff",140],["8842e4418bfffff",140],["88209a4933fffff",140],["8842e45889fffff",139],["88424d0541fffff",139],["884269b121fffff",139],["88424d0757fffff",139],["8842e4555dfffff",138],["88424d0689fffff",138],["88424d06ebfffff",138],["88424d0407fffff",138],["88209a49d7fffff",138],["88426984d7fffff",137],["884269b163fffff",137],["88426984c9fffff",137],["88424d0553fffff",136],["8842e45191fffff",135],["8842698655fffff",135],["88424d0461fffff",135],["88424d00d9fffff",135],["88424d055bfffff",135],["8842e455d1fffff",135],["8842698657fffff",134],["88424da905fffff",134],["884269b105fffff",134],["8842e44509fffff",134],["8842698631fffff",134],["8842e44e1dfffff",133],["8842e47b63fffff",133],["88424d042bfffff",133],["88424d0555fffff",133],["8842e57b49fffff",133],["88424d05e7fffff",133],["8842698459fffff",133],["8842e458ddfffff",132],["88209a4823fffff",132],["884269b10dfffff",131],["8842e44c53fffff",131],["8842e44a5dfffff",131],["88424d059bfffff",131],["8842698499fffff",130],["88426986adfffff",130],["8842e44099fffff",130],["88424da93dfffff",130],["88424d0625fffff",130],["8842698483fffff",130],["8842e455c1fffff",129],["88424d06a7fffff",129],["88424d06e9fffff",129],["8842e451bbfffff",128],["88424d0545fffff",128],["8842e45885fffff",128],["8842e47b37fffff",128],["88209a49c9fffff",127],["8842e454adfffff",127],["88424d0419fffff",126],["8842e4410dfffff",126],["8842e45597fffff",126],["8842e44521fffff",126],["88424d06e1fffff",126],["884269b341fffff",126],["884269ba09fffff",125],["8842e4542bfffff",125],["8842e44195fffff",125],["88424da963fffff",124],["88426984d1fffff",124],["88209a48a7fffff",124],["8842e4425dfffff",123],["88424d3a47fffff",123],["88209a49d3fffff",123],["8842e455ebfffff",123],["884269b361fffff",123],["884269ba5bfffff",122],["88424d0097fffff",122],["8842e44525fffff",122],["8842698417fffff",120],["8842e44661fffff",120],["884269ba67fffff",120],["884269b12dfffff",120],["88424d05adfffff",119],["88209a49e9fffff",119],["88426984d9fffff",119],["8842e45505fffff",119],["8842e45581fffff",119],["8842698639fffff",119],["8842e45007fffff",119],["8842e45035fffff",119],["88424d0711fffff",118],["88209a4911fffff",118],["8842e44349fffff",118],["8842e451abfffff",118],["8842e44f19fffff",118],["884269b307fffff",117],["88424d00bbfffff",117],["8842e44345fffff",117],["8842e455e1fffff",117],["88424d04a3fffff",117],["8842e455e5fffff",117],["88424d00cbfffff",116],["8842e57b51fffff",115],["8842e455cdfffff",115],["8842e4418dfffff",115],["88424d04a7fffff",115],["88424d04c9fffff",115],["8842e451d5fffff",115],["88424d0753fffff",115],["88424d0513fffff",115],["8842e44a93fffff",114],["8842e44301fffff",114],["88424d0599fffff",114],["88424d044bfffff",113],["88424d051bfffff",113],["88424d055dfffff",113],["8842e451a3fffff",113],["88424d0509fffff",113],["88424d0719fffff",113],["88424d00c1fffff",113],["8842e545b5fffff",112],["88424d0ed3fffff",112],["8842e44c5dfffff",112],["8842e44e29fffff",111],["8842e57b55fffff",111],["88426984ddfffff",111],["88424d070bfffff",111],["8842e44189fffff",110],["8842e454a1fffff",110],["88424d068bfffff",110],["88424d0691fffff",110],["8842e458b5fffff",110],["884269b12bfffff",110],["884269ba61fffff",110],["884269b14dfffff",110],["8842e45081fffff",110],["8842e4519dfffff",109],["884269b269fffff",109],["884269ba6bfffff",108],["884269b327fffff",108],["8842e57b4dfffff",108],["8842698695fffff",108],["88209a49abfffff",108],["88209a499dfffff",108],["88424d0519fffff",108],["8842e44ea5fffff",107],["8842e47b3dfffff",107],["8842e545b1fffff",107],["884269b325fffff",107],["8842e47b35fffff",107],["88426986d5fffff",107],["8842e455c9fffff",107],["88424d0511fffff",107],["88424d00bdfffff",106],["88209a492bfffff",106],["88209a48e7fffff",106],["88424d0723fffff",106],["88424d0725fffff",106],["8842e4553bfffff",106],["88424d00b1fffff",106],["8842e458e3fffff",106],["8842e44243fffff",106],["88424d3a45fffff",106],["88424d04b9fffff",105],["88424d0693fffff",105],["8842e45087fffff",105],["8842e455ddfffff",105],["8842e441b5fffff",105],["88209a4939fffff",105],["88209a493bfffff",105],["8842e57b57fffff",105],["88424d0eb9fffff",105],["8842e4518bfffff",105],["88209a49c7fffff",104],["8842e4452bfffff",104],["88424d05cbfffff",104],["88424d06b5fffff",104],["88424da929fffff",104],["88424d0727fffff",103],["88426986cbfffff",103],["8842e44503fffff",103],["88424d054bfffff",103],["88209a49d9fffff",103],["88424d06a3fffff",103],["8842e455e3fffff",103],["88424d0651fffff",102],["88424d00b9fffff",102],["88424d0e45fffff",102],["88424d0411fffff",102],["8842698413fffff",102],["8842e4419dfffff",101],["8842e4466dfffff",101],["8842e57b41fffff",101],["88424d0639fffff",101],["88424d0e95fffff",101],["88426986bdfffff",101],["88424d04cdfffff",100],["8842e44a33fffff",100],["88424d0701fffff",100],["88424d04edfffff",100],["884269860dfffff",100],["8842e45513fffff",100],["884269864dfffff",100],["88209a49d5fffff",100],["8842e57b09fffff",99],["8842e4551bfffff",99],["8842e4470bfffff",99],["88424d009dfffff",99],["88424d04bdfffff",99],["8842e47b05fffff",99],["884269843bfffff",98],["884269ba6dfffff",98],["8842e44e25fffff",98],["88424d0593fffff",98],["88424d062dfffff",98],["8842e4502bfffff",98],["8842e57b0dfffff",98],["88209a4837fffff",98],["8842e441c7fffff",98],["8842e441bdfffff",97],["88209a4915fffff",97],["88424d0687fffff",97],["88424d04a1fffff",97],["88424d3a43fffff",97],["8842e57b47fffff",96],["8842e545b3fffff",96],["8842e47b2bfffff",96],["88424d0705fffff",96],["8842e4543dfffff",96],["8842e4555bfffff",95],["884269ba01fffff",95],["88424da9adfffff",95],["88424d0717fffff",94],["8842698453fffff",94],["88424da96bfffff",94],["8842e44ae7fffff",94],["88424d06a9fffff",93],["8842e44ae5fffff",93],["8842e44755fffff",93],["88209a48a1fffff",93],["88424d3a09fffff",93],["88424d06ddfffff",93],["884269b127fffff",93],["88424d04c1fffff",93],["8842e4795bfffff",93],["884269b365fffff",92],["884269b26dfffff",92],["8842e450e7fffff",92],["88424d04ebfffff",92],["8842e450a5fffff",92],["88209a49b1fffff",92],["8842e45a83fffff",92],["884269baebfffff",92],["884269ba55fffff",92],["884269b06bfffff",92],["88424d056bfffff",91],["8842e450e3fffff",91],["88209a49b3fffff",91],["8842e545bdfffff",91],["8842e44209fffff",91],["884269ba63fffff",91],["8842e57b5bfffff",91],["88209a4935fffff",90],["88209a49b7fffff",90],["8842e45183fffff",90],["88424d0657fffff",90],["8842e44eb5fffff",90],["88424d00abfffff",90],["88209a49adfffff",90],["8842e44501fffff",90],["88424d06b9fffff",90],["8842e45005fffff",89],["8842e451ddfffff",89],["88424d06d1fffff",89],["884269841bfffff",89],["8842e45407fffff",89],["8842e44eb7fffff",89],["88424d00b5fffff",89],["88424d0441fffff",89],["8842e45555fffff",89],["88424d0549fffff",88],["884269848bfffff",88],["88426986b9fffff",88],["8842e45195fffff",88],["8842e57a65fffff",88],["88424d0013fffff",88],["88424d0e9dfffff",88],["88424d0e99fffff",88],["8842e545a3fffff",87],["88209a4919fffff",87],["884269b329fffff",87],["88424d065dfffff",87],["88424d00c5fffff",87],["88426986c3fffff",87],["8842e57a6dfffff",87],["88424d0099fffff",87],["884269b363fffff",87],["884269b339fffff",86],["884269ba31fffff",86],["88424d332dfffff",86],["8842698601fffff",86],["88424d3367fffff",86],["88424d0433fffff",86],["88426984b9fffff",86],["8842e454a9fffff",86],["88424d0715fffff",85],["88424d0735fffff",85],["88424d3345fffff",85],["8842e44e0bfffff",85],["88424d0661fffff",85],["88426986ebfffff",85],["88424d3347fffff",85],["88424d06d3fffff",84],["8842e54595fffff",84],["88209a499bfffff",84],["88426984e7fffff",84],["88426986c1fffff",84],["88424d05cdfffff",84],["884269ba07fffff",84],["88209a4903fffff",84],["88209a4827fffff",83],["88424d0e67fffff",83],["88424d0563fffff",83],["88424d0547fffff",83],["8842e4543bfffff",83],["8842e44629fffff",83],["8842e4556bfffff",83],["884269bac5fffff",82],["88209a4907fffff",82],["8842e57a67fffff",82],["88424d065bfffff",82],["88424d0495fffff",82],["8842e57b0bfffff",81],["88424d050dfffff",81],["88426986e1fffff",81],["88426984e9fffff",81],["88424d0499fffff",81],["88426986c7fffff",81],["8842e54597fffff",81],["8842e45561fffff",81],["88424d041bfffff",81],["88209a4955fffff",81],["8842e44a91fffff",80],["8842e455cbfffff",80],["88424d0515fffff",80],["88426986e5fffff",80],["884269b261fffff",80],["88424d3355fffff",80],["8842e44ccdfffff",80],["88424d019bfffff",80],["8842e45589fffff",80],["8842e545b9fffff",79],["8842e44717fffff",79],["88424d05d7fffff",79],["8842e450adfffff",79],["88424d06bdfffff",79],["8842e47865fffff",79],["88209a48a5fffff",79],["88426984b1fffff",79],["88209a4917fffff",78],["88424d059dfffff",78],["8842e455c7fffff",78],["88424d01b7fffff",78],["8842e47959fffff",78],["8842e47829fffff",78],["8842e44757fffff",77],["88424d0e6bfffff",77],["8842e4424bfffff",77],["88424da941fffff",77],["88424da94dfffff",77],["8842e44a9dfffff",77],["88424d0623fffff",77],["88424d3365fffff",77],["8842e47867fffff",77],["884269b223fffff",76],["88209a4835fffff",76],["8842e45591fffff",76],["884269bacdfffff",76],["88424d0e41fffff",76],["88209a48abfffff",76],["884269b36bfffff",76],["8842e44739fffff",76],["8842e57b03fffff",76],["8842698643fffff",76],["8842e44e01fffff",75],["884269b205fffff",75],["88424da9a5fffff",75],["88424d0699fffff",75],["88209a4909fffff",75],["8842e44663fffff",75],["88424da947fffff",75],["88424da9a1fffff",75],["884269b263fffff",75],["8842e4476dfffff",75],["88426984b5fffff",75],["88209a495dfffff",74],["88426986c9fffff",74],["88426985dbfffff",74],["88424d05d1fffff",74],["88426984b7fffff",74],["8842698411fffff",74],["8842e458c3fffff",74],["88424da949fffff",74],["8842e45199fffff",74],["88424d05e9fffff",74],["8842e450e5fffff",74],["8842e44cc9fffff",74],["884269b24dfffff",74],["8842e44aadfffff",74],["8842e4508bfffff",73],["884269ba33fffff",73],["88424d0503fffff",73],["8842e45001fffff",73],["88424d04c5fffff",73],["88424d0421fffff",73],["884269ba53fffff",72],["884269b221fffff",72],["88424d050bfffff",72],["88426985b3fffff",72],["884269b33bfffff",72],["88424d0659fffff",72],["88424d0017fffff",72],["88424d0413fffff",72],["88424d3309fffff",72],["88426986d7fffff",72],["8842e44f1bfffff",72],["88424d3343fffff",71],["88209a4901fffff",71],["8842e455b5fffff",71],["88424d04cbfffff",71],["88424d00a1fffff",71],["88424d3325fffff",71],["88424d042dfffff",71],["8842415295fffff",71],["88424d0e49fffff",71],["88424d0e63fffff",71],["8842e44a31fffff",71],["88426986dbfffff",71],["884269b04dfffff",71],["884269b045fffff",70],["88424d063dfffff",70],["88424da9a3fffff",70],["88424d00d1fffff",70],["88424d0491fffff",70],["88424d3361fffff",70],["884269ba3dfffff",70],["8842e44f69fffff",70],["88209a4905fffff",70],["88209a4953fffff",69],["88426986d1fffff",69],["88209a4943fffff",69],["884269b14bfffff",69],["8842e440a5fffff",69],["88424d0437fffff",69],["88209a494bfffff",69],["88426994adfffff",69],["88209a4985fffff",69],["8842e545bbfffff",69],["88426986d3fffff",69],["8842698415fffff",69],["8842e455c5fffff",69],["8842e44f09fffff",69],["88424d0087fffff",69],["884269ba37fffff",68],["884269b367fffff",68],["88426994a7fffff",68],["8842e44297fffff",68],["8842e57b6bfffff",68],["884269b22bfffff",68],["88424d3a0dfffff",68],["88424d0e2dfffff",68],["88424d0601fffff",68],["8842e57b45fffff",67],["8842698687fffff",67],["8842e44625fffff",67],["8842698481fffff",67],["884269b337fffff",67],["88424d0543fffff",67],["88424d06c3fffff",67],["884269b049fffff",67],["8842e44a03fffff",67],["88424d0595fffff",67],["88426994a1fffff",66],["8842e44515fffff",66],["8842e57b59fffff",66],["88426986edfffff",66],["884269b145fffff",66],["88424da945fffff",66],["8842e57b43fffff",66],["884269b06dfffff",66],["88424d0039fffff",66],["88424d0e4bfffff",66],["8842e45421fffff",66],["8842e44aa1fffff",65],["88426984edfffff",65],["88424d3a01fffff",65],["8842e4500dfffff",65],["88424d3329fffff",65],["88424d0683fffff",65],["8842e45737fffff",65],["8842e45043fffff",65],["8842e440e9fffff",65],["8842e454e7fffff",65],["8842e45439fffff",65],["884269ba0bfffff",64],["88424d01c9fffff",64],["8842e44711fffff",64],["88209a4885fffff",64],["88424d3a55fffff",64],["88424d04bbfffff",64],["88424d008bfffff",64],["88209a4957fffff",64],["88424d3321fffff",64],["88424d06cbfffff",63],["8842e44635fffff",63],["88209a4d2bfffff",63],["88424d0647fffff",63],["88426985d1fffff",63],["8842e54591fffff",63],["8842e45009fffff",63],["8842e45083fffff",63],["88209a4825fffff",63],["8842698651fffff",63],["8842e57b63fffff",62],["884269b245fffff",62],["88424d066bfffff",62],["884269ba4dfffff",62],["88424152bbfffff",62],["8842e4445dfffff",62],["88424d05e1fffff",62],["88424d0023fffff",62],["88209a4d3dfffff",62],["88424d071dfffff",62],["8842e44637fffff",61],["88426984adfffff",61],["884269ba59fffff",61],["88424152b9fffff",61],["8842e45467fffff",61],["88424d05ddfffff",61],["88209a4821fffff",61],["884269860bfffff",61],["88424d01e3fffff",61],["8842e44cc1fffff",60],["88424d3a51fffff",60],["88424d00c3fffff",60],["8842e4521dfffff",60],["8842e45a8dfffff",60],["88424d04e3fffff",60],["88424d0085fffff",60],["8842e4462bfffff",60],["8842e44193fffff",60],["88424d0081fffff",60],["88424d14bdfffff",60],["8842e45235fffff",60],["8842e44261fffff",60],["8842e451b9fffff",60],["8842698683fffff",60],["8842e455dbfffff",60],["884241509dfffff",59],["88424d1487fffff",59],["88424d0557fffff",59],["8842e57b01fffff",59],["8842e4504bfffff",59],["88424d0e47fffff",59],["88424d0405fffff",59],["88424d0505fffff",59],["8842415287fffff",59],["884269b069fffff",59],["88424d336dfffff",59],["884269b061fffff",58],["884269b227fffff",58],["88424d0e43fffff",58],["884269b00dfffff",58],["88424da9b5fffff",58],["8842e57b39fffff",58],["88424d0e65fffff",58],["884269b249fffff",58],["884269bae9fffff",58],["884269b259fffff",58],["88424d0191fffff",58],["88424d075bfffff",58],["8842e45aebfffff",58],["88426986abfffff",57],["8842e44e43fffff",57],["884269b25bfffff",57],["8842e451c3fffff",57],["88426984e1fffff",57],["8842698619fffff",57],["88209a490bfffff",57],["8842e4559bfffff",57],["88424d14b7fffff",57],["88209a4929fffff",57],["884269b109fffff",57],["88424d04ddfffff",57],["88424d01b3fffff",57],["8842e45a81fffff",57],["88424d00a7fffff",56],["8842e4732bfffff",56],["8842e45239fffff",56],["8842e4485bfffff",56],["88209a4d29fffff",56],["8842e451d7fffff",56],["884269b25dfffff",56],["8842e45085fffff",56],["88424d043bfffff",56],["88209a4d67fffff",56],["8842e45237fffff",56],["8842e44ea7fffff",56],["8842e44a39fffff",55],["88424d04d9fffff",55],["8842e4540dfffff",55],["88424d0f5dfffff",55],["88209a48e3fffff",55],["8842e458d9fffff",55],["8842e454a7fffff",55],["8842e4550dfffff",55],["88424d05d3fffff",55],["88424d0425fffff",55],["8842e44c57fffff",55],["88424d071bfffff",55],["8842698685fffff",55],["884269ba57fffff",55],["88424d0f5bfffff",55],["88424d0539fffff",54],["88424d0665fffff",54],["88209a491dfffff",54],["8842e45231fffff",54],["88424d0643fffff",54],["88424d003bfffff",54],["8842e45ac5fffff",54],["8842e44ea3fffff",54],["8842e455d9fffff",54],["88424d0e0dfffff",54],["88424d0703fffff",54],["8842698487fffff",53],["88424d0e5dfffff",53],["88424d01cdfffff",53],["8842e440adfffff",53],["88424d3a07fffff",53],["8842e45203fffff",53],["8842e45569fffff",53],["88426985b7fffff",53],["8842415283fffff",53],["88424d0631fffff",53],["8842415285fffff",53],["8842e57b05fffff",53],["88424d0567fffff",53],["88424d0609fffff",53],["8842e4558dfffff",53],["884269b859fffff",52],["88424d0449fffff",52],["8842e57b4bfffff",52],["8842415763fffff",52],["884269b24bfffff",52],["88426985b1fffff",52],["88424d05d5fffff",52],["8842e458b9fffff",52],["8842e45401fffff",52],["884241cda3fffff",51],["884269bae1fffff",51],["8842698439fffff",51],["884269bb55fffff",51],["88424d0695fffff",51],["8842e4463dfffff",51],["8842e57a63fffff",51],["88424d01e9fffff",51],["88424d0763fffff",51],["88424d003dfffff",51]];
+
+// ---- Color scale: quantile bins, yellow -> deep red ----
+const PALETTE = ['#fff5b3','#fed976','#feb24c','#fd8d3c','#fc4e2a','#e31a1c','#b10026'];
+
+function quantileBreaks(values, n) {
+  const sorted = [...values].sort((a,b)=>a-b);
+  const breaks = [];
+  for (let i = 1; i < n; i++) {
+    const idx = Math.floor(sorted.length * i / n);
+    breaks.push(sorted[Math.min(idx, sorted.length-1)]);
+  }
+  return breaks;
+}
+function binFor(value, breaks) {
+  for (let i = 0; i < breaks.length; i++) if (value <= breaks[i]) return i;
+  return breaks.length;
+}
+
+const counts = HEX_DATA.map(d => d[1]);
+const BREAKS = quantileBreaks(counts, PALETTE.length);
+
+// ---- Legend ----
+const legendBar = document.getElementById('legend-bar');
+PALETTE.forEach(c => {
+  const s = document.createElement('span');
+  s.style.background = c;
+  legendBar.appendChild(s);
+});
+const minV = Math.min(...counts), maxV = Math.max(...counts);
+document.getElementById('legend-ticks').innerHTML =
+  '<span>' + minV.toLocaleString() + '</span>' +
+  BREAKS.map(b => '<span>' + Math.round(b).toLocaleString() + '</span>').join('') +
+  '<span>' + maxV.toLocaleString() + '</span>';
+
+document.getElementById('meta-cells').textContent = HEX_DATA.length.toLocaleString();
+document.getElementById('meta-total').textContent = counts.reduce((a,b)=>a+b,0).toLocaleString();
+document.getElementById('meta-max').textContent = maxV.toLocaleString();
+
+// ---- Map ----
+const TILE_LAYERS = {
+  positron: {
+    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    maxZoom: 19, subdomains: 'abcd'
+  },
+  darkmatter: {
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    maxZoom: 19, subdomains: 'abcd'
+  },
+  osm: {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors', maxZoom: 19
+  },
+  esri: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Tiles &copy; Esri', maxZoom: 19
+  },
+  gm: {
+    url: 'http://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+    subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
+    attribution: 'Tiles &copy; Esri', maxZoom: 19
+  },
+};
+
+const map = L.map('map', { zoomControl: true, preferCanvas: true }).setView([24.86, 67.0], 11);
+let currentTiles = L.tileLayer(TILE_LAYERS.positron.url, TILE_LAYERS.positron).addTo(map);
+
+document.getElementById('basemap').addEventListener('change', (e) => {
+  const cfg = TILE_LAYERS[e.target.value];
+  if (currentTiles) map.removeLayer(currentTiles);
+  currentTiles = L.tileLayer(cfg.url, cfg).addTo(map);
+  currentTiles.bringToBack();
+});
+
+// ---- Hexes ----
+const hexLayer = L.layerGroup();
+const polys = [];
+let opacity = parseInt(document.getElementById('opacity').value, 10) / 100;
+
+const dataBounds = L.latLngBounds([]);
+
+HEX_DATA.forEach(([h3id, count]) => {
+  const boundary = h3.cellToBoundary(h3id, false); // [[lat,lng], ...]
+  boundary.forEach(p => dataBounds.extend(p));
+  const color = PALETTE[binFor(count, BREAKS)];
+
+  const poly = L.polygon(boundary, {
+    color: color,
+    weight: 0.5,
+    opacity: 0.6,
+    fillColor: color,
+    fillOpacity: opacity,
+    smoothFactor: 0,
+  });
+
+  poly.bindTooltip(
+    '<div class="count">' + count.toLocaleString() + '</div>' +
+    '<div class="id">' + h3id + '</div>',
+    { className: 'hex-tip', sticky: true, direction: 'top', offset: [0, -4] }
+  );
+
+  poly.on('mouseover', () => poly.setStyle({ weight: 2, opacity: 1 }));
+  poly.on('mouseout',  () => poly.setStyle({ weight: 0.5, opacity: 0.6 }));
+
+  poly.addTo(hexLayer);
+  polys.push(poly);
+});
+
+hexLayer.addTo(map);
+map.fitBounds(dataBounds, { padding: [30, 30] });
+
+// ---- Controls ----
+document.getElementById('toggle-hexes').addEventListener('change', (e) => {
+  if (e.target.checked) hexLayer.addTo(map); else map.removeLayer(hexLayer);
+});
+document.getElementById('opacity').addEventListener('input', (e) => {
+  opacity = parseInt(e.target.value, 10) / 100;
+  polys.forEach(p => p.setStyle({ fillOpacity: opacity }));
+});
+document.getElementById('fit-bounds').addEventListener('click', () => {
+  map.fitBounds(dataBounds, { padding: [30, 30] });
+});
+</script>
+</body>
+</html>
